@@ -5,6 +5,18 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+# Ensure the tierlist package (image generator data + layout helpers) is importable.
+# editor_server.py is typically launched as a standalone script from the repo root,
+# and the test suite imports it from src/editor. Adding the tierlist package directory
+# here makes the shared layout helpers reachable without duplicating them.
+tierlist_pkg = str(Path(__file__).resolve().parent.parent / "tierlist")
+if tierlist_pkg not in sys.path:
+    sys.path.insert(0, tierlist_pkg)
+
+from tierlist import _get_num_rows_per_tier as _tierlist_get_num_rows_per_tier
+from tierlist import evaluate_num_logos_per_row as _tierlist_evaluate_num_logos_per_row
 
 PORT = 8000
 
@@ -13,27 +25,22 @@ DEFAULT_WIDTH = 200
 DEFAULT_GAP = 20
 GAPS_BETWEEN_RESTAURANTS = 10
 
+
 def get_num_rows_per_tier(num_rows: int, tier_dict: dict) -> dict:
-    tier_num_rows = {}
-    for k in tier_dict:
-        if len(tier_dict[k]) % num_rows == 0:
-            tier_num_rows[k] = len(tier_dict[k]) // num_rows
-        else:
-            tier_num_rows[k] = len(tier_dict[k]) // num_rows + 1
-    return tier_num_rows
+    """Server-side wrapper kept for backward compatibility with tests.
+
+    Delegates to the single source of truth in tierlist._get_num_rows_per_tier.
+    """
+    return _tierlist_get_num_rows_per_tier(tier_dict, num_rows)
+
 
 def evaluate_num_logos_per_row(tier_dict: dict, min_val: int = 17, threshold: int = 10) -> int:
-    min_difference = 100
-    num_logos_per_row = 0
-    for i in range(min_val, min_val + threshold):
-        tier_num_rows = get_num_rows_per_tier(i, tier_dict)
-        total_width = DEFAULT_WIDTH * (i + 1) + GAPS_BETWEEN_RESTAURANTS * (i - 1) + DEFAULT_GAP * 3
-        total_height = sum(tier_num_rows[tier] * DEFAULT_WIDTH + GAPS_BETWEEN_RESTAURANTS * (tier_num_rows[tier] - 1) for tier in tier_num_rows) + DEFAULT_GAP * (len(tier_num_rows) + 1)
-        current_diff = abs(total_width / total_height - 1.618)
-        if current_diff < min_difference:
-            min_difference = current_diff
-            num_logos_per_row = i
-    return num_logos_per_row
+    """Server-side wrapper kept for backward compatibility with tests.
+
+    Delegates to the single source of truth in tierlist.evaluate_num_logos_per_row.
+    The tier_dict-first calling convention used by the editor tests is preserved.
+    """
+    return _tierlist_evaluate_num_logos_per_row(tier_dict=tier_dict, min_val=min_val, threshold=threshold)
 
 class EditorHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"

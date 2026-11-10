@@ -17,15 +17,50 @@ TAG_SMALL_SIZE_MULTIPLIER = 7  # Tag's height will be 1/7 of the logo's height
 DEBUG = False
 
 
-def evaluate_num_logos_per_row(min_val: int = 17, threshold: int = 10) -> int:
+def _get_num_rows_per_tier(tier_dict: dict, num_rows: int) -> dict:
+    """Get the number of rows per tier, given a tier dict and logos-per-row count."""
+    if DEBUG:
+        start = time.time()
+    tier_num_rows = {}
+    for k in tier_dict:
+        if len(tier_dict[k]) % num_rows == 0:
+            tier_num_rows[k] = len(tier_dict[k]) // num_rows
+        else:
+            tier_num_rows[k] = len(tier_dict[k]) // num_rows + 1
+    if DEBUG:
+        end = time.time()
+        print(f"Time taken for _get_num_rows_per_tier({num_rows}): {end - start} seconds")
+    return tier_num_rows
+
+
+def get_num_rows_per_tier(num_rows: int = None, tier_dict: dict = None) -> dict:
+    """Get the number of rows per tier for the default tier_dict.
+
+    For backwards compatibility, when called with no arguments this uses
+    the module-level default TIER_DICT. Pass an explicit tier_dict to
+    compute layout for arbitrary data.
+    """
+    if tier_dict is None:
+        tier_dict = TIER_DICT
+    if num_rows is None:
+        num_rows = NUM_LOGOS_PER_ROW
+    return _get_num_rows_per_tier(tier_dict, num_rows)
+
+
+def evaluate_num_logos_per_row(min_val: int = 17, threshold: int = 10, tier_dict: dict = None) -> int:
     """Evaluate the ideal number of logos per row, such that
-    the ratio between the width and height is closest to the golden ratio."""
+    the ratio between the width and height is closest to the golden ratio.
+
+    When tier_dict is None, uses the module-level default TIER_DICT.
+    """
+    if tier_dict is None:
+        tier_dict = TIER_DICT
     if DEBUG:
         start = time.time()
     min_difference = 100
     num_logos_per_row = 0
     for i in range(min_val, min_val + threshold):
-        tier_num_rows = get_num_rows_per_tier(i)
+        tier_num_rows = _get_num_rows_per_tier(tier_dict, i)
         total_width = DEFAULT_WIDTH * (i + 1) + GAPS_BETWEEN_RESTAURANTS * (i - 1) + \
                       DEFAULT_GAP * 3
         total_height = sum(tier_num_rows[tier] * DEFAULT_WIDTH + \
@@ -41,26 +76,10 @@ def evaluate_num_logos_per_row(min_val: int = 17, threshold: int = 10) -> int:
     return num_logos_per_row
 
 
-def get_num_rows_per_tier(num_rows: int) -> dict:
-    """Get the number of rows per tier, given the number of logos per row."""
-    if DEBUG:
-        start = time.time()
-    tier_num_rows = {}
-    for k in TIER_DICT:
-        if len(TIER_DICT[k]) % num_rows == 0:
-            tier_num_rows[k] = len(TIER_DICT[k]) // num_rows
-        else:
-            tier_num_rows[k] = len(TIER_DICT[k]) // num_rows + 1
-    if DEBUG:
-        end = time.time()
-        print(f"Time taken for get_num_rows_per_tier({num_rows}): {end - start} seconds")
-    return tier_num_rows
-
-
 NUM_LOGOS_PER_ROW = evaluate_num_logos_per_row()
 BACKGROUND_WIDTH = DEFAULT_WIDTH * NUM_LOGOS_PER_ROW + GAPS_BETWEEN_RESTAURANTS * (NUM_LOGOS_PER_ROW - 1)
 BACKGROUND_COLOUR = (26, 26, 26)
-TIER_NUM_ROWS = get_num_rows_per_tier(NUM_LOGOS_PER_ROW)
+TIER_NUM_ROWS = _get_num_rows_per_tier(TIER_DICT, NUM_LOGOS_PER_ROW)
 
 
 def make_tier_indicator(tier):
@@ -227,29 +246,77 @@ def make_one_complete_tier(tier, with_year_tag: bool = False, with_year_first_vi
     return tier_img
 
 
-def make_tierlist(with_year_tag: bool = False, with_year_first_visited_tag: bool = False):
-    """Make a tierlist image, with margins equal to DEFAULT_GAP"""
+def _layout_for_dict(tier_dict: dict):
+    """Compute layout constants for an arbitrary tier dict.
+
+    Returns (num_logos_per_row, background_width, tier_num_rows).
+    """
+    num_logos_per_row = evaluate_num_logos_per_row(tier_dict=tier_dict)
+    background_width = DEFAULT_WIDTH * num_logos_per_row + GAPS_BETWEEN_RESTAURANTS * (num_logos_per_row - 1)
+    tier_num_rows = _get_num_rows_per_tier(tier_dict, num_logos_per_row)
+    return num_logos_per_row, background_width, tier_num_rows
+
+
+def _make_one_complete_tier_for(tier, tier_num_rows, background_width,
+                                with_year_tag: bool = False,
+                                with_year_first_visited_tag: bool = False):
+    """Build one complete tier image using the given layout constants."""
+    tier_indicator = make_tier_indicator(tier)
+    tier_restaurants = make_tier_restaurants(tier,
+                                             with_year_tag=with_year_tag,
+                                             with_year_first_visited_tag=with_year_first_visited_tag)
+    tier_img = Image.new(
+        'RGB',
+        (tier_indicator.size[0] + tier_restaurants.size[0] + DEFAULT_GAP,
+         max(DEFAULT_WIDTH,
+             DEFAULT_WIDTH * tier_num_rows[tier]
+             + GAPS_BETWEEN_RESTAURANTS * (tier_num_rows[tier] - 1))),
+        (0, 0, 0))
+    tier_img.paste(tier_indicator, (0, 0))
+    tier_img.paste(tier_restaurants, (tier_indicator.size[0] + DEFAULT_GAP, 0))
+    return tier_img
+
+
+def make_tierlist(with_year_tag: bool = False,
+                  with_year_first_visited_tag: bool = False,
+                  tier_dict: dict = None):
+    """Make a tierlist image, with margins equal to DEFAULT_GAP.
+
+    When tier_dict is None, uses the module-level default TIER_DICT (the
+    normal script path). Pass an explicit dict to generate a tierlist for
+    arbitrary data without mutating module globals.
+    """
     if DEBUG:
         start = time.time()
     if with_year_tag and with_year_first_visited_tag:
-        # This function should not be called with both booleans set to True
+        # This function should not be called with both year tag booleans set to True
         raise ValueError('make_tierlist should not be called with both year tag booleans set to True')
-    # sum of num rows is the sum of TIER_NUM_ROWS values + number of tiers where the value is 0 (round to 1)
+    if tier_dict is None:
+        tier_dict = TIER_DICT
+    num_logos_per_row, background_width, tier_num_rows = _layout_for_dict(tier_dict)
+    # sum of num rows is the sum of tier_num_rows values + number of tiers where the value is 0 (round to 1)
     # we round to 1 because we want the (empty) tier to still show up
-    sum_of_num_rows = sum(TIER_NUM_ROWS.values()) + len([tier for tier in TIER_NUM_ROWS if TIER_NUM_ROWS[tier] == 0])
-    image_width, image_height = DEFAULT_WIDTH + BACKGROUND_WIDTH + 3 * DEFAULT_GAP, \
-                                sum_of_num_rows * DEFAULT_WIDTH + 8 * DEFAULT_GAP + \
-                                (sum_of_num_rows - 7) * GAPS_BETWEEN_RESTAURANTS
+    sum_of_num_rows = sum(tier_num_rows.values()) + len(
+        [tier for tier in tier_num_rows if tier_num_rows[tier] == 0])
+    image_width, image_height = (
+        DEFAULT_WIDTH + background_width + 3 * DEFAULT_GAP,
+        sum_of_num_rows * DEFAULT_WIDTH
+        + 8 * DEFAULT_GAP
+        + (sum_of_num_rows - 7) * GAPS_BETWEEN_RESTAURANTS)
     tierlist = Image.new('RGB', (image_width, image_height), (0, 0, 0))
     y_offset = DEFAULT_GAP
-    for tier in TIER_DICT:
-        tier_img = make_one_complete_tier(tier, with_year_tag=with_year_tag, with_year_first_visited_tag=with_year_first_visited_tag)
+    for tier in tier_dict:
+        tier_img = _make_one_complete_tier_for(
+            tier, tier_num_rows, background_width,
+            with_year_tag=with_year_tag,
+            with_year_first_visited_tag=with_year_first_visited_tag)
         tierlist.paste(tier_img, (DEFAULT_GAP, y_offset))
         y_offset += tier_img.size[1] + DEFAULT_GAP
     if DEBUG:
         end = time.time()
         print(f"Time taken for make_tierlist({with_year_tag}, {with_year_first_visited_tag}): {end - start} seconds")
     return tierlist
+
 
 
 if __name__ == "__main__":
