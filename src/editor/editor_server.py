@@ -108,22 +108,32 @@ class EditorHandler(http.server.SimpleHTTPRequestHandler):
                 data = json.loads(post_data.decode('utf-8'))
                 old_path = data.get('old_path')
                 new_path = data.get('new_path')
-                
-                # Security Check: Prevent directory traversal
+
+                # Security check: prevent directory traversal.
                 if old_path and new_path:
-                    # Resolve to absolute paths relative to current directory
                     base_dir = os.path.abspath('logos')
                     abs_old = os.path.abspath(old_path)
                     abs_new = os.path.abspath(new_path)
-                    
-                    # Ensure both paths strictly reside within the specific 'logos' directory boundary
-                    if abs_old.startswith(base_dir) and abs_new.startswith(base_dir) and os.path.exists(abs_old):
+
+                    if (abs_old.startswith(base_dir)
+                            and abs_new.startswith(base_dir)
+                            and os.path.exists(abs_old)):
+                        # Only allow renaming to a recognised image extension.
+                        if not new_path.lower().endswith(
+                                ('.png', '.jpg', '.jpeg')):
+                            self.send_json_response(
+                                {"error": "Invalid target extension. Allowed: .png, .jpg, .jpeg"},
+                                400)
+                            return
                         os.rename(abs_old, abs_new)
                         self.send_json_response({"status": "success"})
                     else:
-                        self.send_json_response({"error": "Security check failed: Invalid path or file does not exist. Path must remain inside logos directory."}, 400)
+                        self.send_json_response(
+                            {"error": "Security check failed: invalid path or file does not exist. Path must remain inside the logos directory."},
+                            400)
                 else:
-                    self.send_json_response({"error": "Invalid paths or file does not exist"}, 400)
+                    self.send_json_response(
+                        {"error": "Invalid paths or file does not exist"}, 400)
             except Exception as e:
                 self.send_json_response({"error": str(e)}, 500)
             return
@@ -152,11 +162,16 @@ class EditorHandler(http.server.SimpleHTTPRequestHandler):
             post_data = self.rfile.read(content_length)
             try:
                 new_dict = json.loads(post_data.decode('utf-8'))
-                
+
+                # Normalise the optional "highlighted" flag to a real boolean.
+                # The editor JS historically writes the string "true"; the image
+                # generator already tolerates that, but storing a proper boolean
+                # keeps the data model consistent and avoids ambiguity.
+                _normalise_highlighted(new_dict)
+
                 with open('src/tierlist/tier_dict.json', 'w', encoding='utf-8') as f:
-                    # dump with standard formatting to avoid big git diffs
                     json.dump(new_dict, f, indent=4)
-                
+
                 self.send_json_response({"status": "success"})
             except Exception as e:
                 self.send_json_response({"error": str(e)}, 500)
@@ -164,6 +179,24 @@ class EditorHandler(http.server.SimpleHTTPRequestHandler):
             
         self.send_response(404)
         self.end_headers()
+
+def _normalise_highlighted(value):
+    """Recursively normalise the optional 'highlighted' field to a bool.
+
+    The editor JS historically writes ``"highlighted": "true"`` (a string).
+    The image generator already tolerates that, but storing a real bool keeps
+    the data model consistent and avoids ambiguity for future consumers.
+    """
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == "highlighted" and isinstance(v, str):
+                value[k] = v.lower() == "true"
+            else:
+                _normalise_highlighted(v)
+    elif isinstance(value, list):
+        for item in value:
+            _normalise_highlighted(item)
+
 
 class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     pass
